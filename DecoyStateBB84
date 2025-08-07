@@ -1,0 +1,150 @@
+import numpy as np
+from qiskit import QuantumCircuit, execute
+from qiskit_aer import Aer
+from qiskit.quantum_info import Operator
+import hashlib # For a simple hash function in privacy amplification
+
+# --- 1. BB84 QKD Protocol Simulation (Simplified) ---
+
+def bb84_qkd_simulation(num_qubits, eve_present=False):
+    """
+    Simulates a simplified BB84 QKD protocol.
+    Arguments:
+        num_qubits (int): The number of qubits to transmit.
+        eve_present (bool): If True, an eavesdropper is simulated.
+    Returns:
+        tuple: (alice_key_final, bob_key_final, error_rate)
+    """
+
+    alice_bits = np.random.randint(2, size=num_qubits)
+    alice_bases = np.random.randint(2, size=num_qubits) # 0 for Z basis, 1 for X basis
+
+    bob_bases = np.random.randint(2, size=num_qubits)
+
+    # Simulate quantum channel and Eve
+    qc = QuantumCircuit(num_qubits, num_qubits)
+
+    for i in range(num_qubits):
+        if alice_bases[i] == 0: # Z basis (1, 0)
+            if alice_bits[i] == 1:
+                qc.x(i)
+        else: # X basis (+, -)
+            if alice_bits[i] == 1:
+                qc.x(i)
+            qc.h(i)
+
+        # Simulate Eve's interception (if present)
+        if eve_present:
+            eve_basis = np.random.randint(2)
+            if eve_basis == 0: # Eve measures in Z basis
+                qc.measure(i, i)
+            else: # Eve measures in X basis
+                qc.h(i)
+                qc.measure(i, i)
+                qc.h(i) # Eve re-prepares in a random basis (may introduce errors)
+
+        if bob_bases[i] == 1: # Bob measures in X basis
+            qc.h(i)
+        qc.measure(i, i)
+
+    simulator = Aer.get_backend('qasm_simulator')
+    job = execute(qc, simulator, shots=1, memory=True)
+    result = job.result()
+    bob_measurements = [int(x) for x in result.get_memory()[0]]
+
+    # Basis Reconciliation
+    matching_indices = [i for i in range(num_qubits) if alice_bases[i] == bob_bases[i]]
+    alice_sifted_key = [alice_bits[i] for i in matching_indices]
+    bob_sifted_key = [bob_measurements[i] for i in matching_indices]
+
+    # Error Rate Calculation
+    errors = sum(1 for a, b in zip(alice_sifted_key, bob_sifted_key) if a != b)
+    error_rate = errors / len(alice_sifted_key) if len(alice_sifted_key) > 0 else 0
+
+    return alice_sifted_key, bob_sifted_key, error_rate
+
+# --- 2. Simplified Decoy State Method (Conceptual) ---
+
+def decoy_state_protocol(num_pulses, signal_intensity, decoy_intensity):
+    """
+    Conceptual simulation of the decoy state method.
+    In a real implementation, this would involve different intensity levels.
+    Here, we assume different "intensity levels" simply correspond to different
+    probabilities of generating a single photon.
+    """
+    alice_states = []
+    alice_intensities = np.random.choice([signal_intensity, decoy_intensity], size=num_pulses)
+
+    for intensity in alice_intensities:
+        # Simulate photon generation based on intensity
+        # For simplicity, if intensity is signal, higher chance of single photon
+        # If intensity is decoy, lower chance (or vacuum)
+        if intensity == signal_intensity:
+            alice_states.append(np.random.choice([0, 1], p=[0.1, 0.9])) # 0: vacuum, 1: single photon
+        else: # Decoy intensity
+            alice_states.append(np.random.choice([0, 1], p=[0.7, 0.3])) # Higher chance of vacuum/multi-photon
+
+    return alice_states, alice_intensities
+
+# --- 3. Privacy Amplification (using a simple universal hash function) ---
+
+def privacy_amplification(raw_key, hash_function, desired_key_length):
+    """
+    Performs privacy amplification using a hash function.
+    In a real scenario, a family of universal hash functions would be used,
+    and a randomly chosen function from that family would be applied.
+    Here, we're using a simple SHA-256 (256-bit hash value) for demonstration.
+    """
+    raw_key_string = "".join(str(bit) for bit in raw_key)
+    hashed_key = hash_function(raw_key_string.encode('utf-8')).hexdigest()
+
+    # Extract desired_key_length bits from the hashed key (simplified)
+    final_key = [int(bit) for bit in bin(int(hashed_key, 16))[2:]][:desired_key_length]
+    return final_key
+
+# --- Main simulation loop ---
+
+if __name__ == "__main__":
+    num_qbits_bb84 = 100
+    signal_intensity = "signal"
+    decoy_intensity = "decoy"
+    desired_final_key_length = 32 # Example length for privacy amplification
+
+    print("--- Simulating BB84 with Decoy States and Privacy Amplification ---")
+
+    # Step 1: Simulate Decoy State transmission
+    alice_transmitted_states, alice_intensities = decoy_state_protocol(num_qbits_bb84, signal_intensity, decoy_intensity)
+    print("\nAlice prepares states with different intensities (signal/decoy).")
+    # In a real QKD, these states would be sent over a quantum channel, not just a list.
+
+    # Step 2: Simulate BB84 QKD for signal states and check for Eve
+    alice_signal_indices = [i for i, intensity in enumerate(alice_intensities) if intensity == signal_intensity]
+    num_signal_qubits = len(alice_signal_indices)
+
+    if num_signal_qubits > 0:
+        alice_raw_key, bob_raw_key, error_rate = bb84_qkd_simulation(num_signal_qubits, eve_present=True) # Assuming Eve tries to intercept
+        print(f"\nBB84 Raw Key (Signal States) generated. Eavesdropping simulation: {'Yes' if eve_present else 'No'}")
+        print(f"Error Rate observed: {error_rate*100:.2f}%")
+
+        if error_rate < 0.1: # Example threshold for accepting the key
+            print("Error rate is acceptable. Proceeding to Privacy Amplification.")
+
+            # Step 3: Privacy Amplification using a simple hash function
+            final_key_alice = privacy_amplification(alice_raw_key, hashlib.sha256, desired_final_key_length)
+            final_key_bob = privacy_amplification(bob_raw_key, hashlib.sha256, desired_final_key_length)
+
+            print(f"Original Raw Key Length (Alice): {len(alice_raw_key)}")
+            print(f"Final Shared Key Length: {len(final_key_alice)}")
+            print(f"Final Shared Key (Alice): {final_key_alice}")
+            print(f"Final Shared Key (Bob): {final_key_bob}")
+
+            if final_key_alice == final_key_bob:
+                print("Privacy Amplification successful! Shared key matches.")
+            else:
+                print("Privacy Amplification failed: Shared keys do not match.")
+        else:
+            print("Error rate too high. Aborting QKD due to potential eavesdropping.")
+    else:
+        print("Not enough signal states to perform QKD.")
+
+    print("\n--- End of Simulation ---")
